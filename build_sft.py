@@ -1,0 +1,113 @@
+# build_sft.py
+import json, re, sys, io
+from pathlib import Path
+
+SYSTEM = (
+    "Bạn là trợ lý giọng nói. Mỗi bước chỉ xuất MỘT JSON: "
+    '{"name":...,"arguments":{...}} hoặc {"done":true}. '
+    "Chỉ dùng tool đã liệt kê. Thiếu tham số bắt buộc hoặc nhập nhằng -> sys.ask_missing_info. "
+    "Không có app phù hợp -> done ngay. ID (x-ref) phải lấy từ kết quả tool đọc."
+)
+
+EXCLUDE = set()
+
+def load_tools(path):
+    cat = json.load(open(path, encoding="utf-8"))
+    return {t["name"]: t for a in cat["apps"] for t in a["tools"]}
+
+def sig(t):
+    p = t.get("parameters", {})
+    props, req = p.get("properties", {}), set(p.get("required", []))
+    parts = []
+    for k, v in props.items():
+        ty = "|".join(map(str, v["enum"])) if "enum" in v else v.get("type", "string")
+        flag = ""
+        if "x-ref" in v:
+            m = re.search(r"lấy từ ([\w.]+)", v.get("description", ""))
+            flag += f" <-{m.group(1)}" if m else " <-ref"
+        if v.get("x-match") == "fuzzy":
+            flag += " ~"
+        parts.append(f"{k}{'*' if k in req else ''}:{ty}{flag}")
+    oneof = p.get("x-one-of")
+    extra = f" [một trong: {' / '.join('+'.join(g) for g in oneof)}]" if oneof else ""
+    return f"{t['name']}({', '.join(parts)}){extra} # {t.get('description','')[:90]}"
+
+def tool_block(ctx, tools):
+    names = [n for a in ctx["installed_apps"].values() for n in a["tools"]
+             if n in tools and n.split(".")[0] not in EXCLUDE]
+    return "\n".join(sig(tools[n]) for n in names) + \
+           "\nsys.ask_missing_info(tool_name*:string, params*:list) # báo tham số còn thiếu"
+
+def compact(o, limit=1500):
+    s = json.dumps(o, ensure_ascii=False, separators=(",", ":"))
+    return s if len(s) <= limit else s[:limit] + "…"
+
+def normalize_call(call):
+    if call.get("name") == "sys.ask_missing_info":
+        args = dict(call.get("arguments", {}))
+        if "params" in args and isinstance(args["params"], list):
+            args["params"] = sorted(args["params"])
+        return {"name": call["name"], "arguments": args}
+    return call
+
+def fmt_history(history, get_text):
+    out = []
+    for t in history:
+        if t["role"] == "user":
+            out.append("USER: " + get_text(t))
+        else:
+            out.append("ASSISTANT: " + t.get("text", ""))
+            for c, r in zip(t.get("tool_calls", []), t.get("tool_results", [])):
+                out.append(f"  CALL {compact(normalize_call(c))}\n  RESULT {compact(r)}")
+    return "\n".join(out) or "(không có)"
+
+def head(item, tools, user_text, get_text):
+    c = item["context"]; pr = c["user_profile"]
+    prof = {k: pr[k] for k in ("name", "home_address", "work_address", "city") if k in pr}
+    return (f"{SYSTEM}\n\n[TOOLS]\n{tool_block(c, tools)}\n\n"
+            f"[CONTEXT] now={c['current_time']} tz={c['timezone']} profile={compact(prof)}\n\n"
+            f"[HISTORY]\n{fmt_history(item['history'], get_text)}\n\n"
+            f"[REQUEST]\n{user_text}\n\n[TRAJECTORY]\n")
+
+def steps(item, tools, user_text, get_text):
+    h = head(item, tools, user_text, get_text)
+    calls, results = item["label"]["tool_calls"], item["label"]["tool_results"]
+    out = []
+    for i in range(len(calls) + 1):
+        traj = "".join(f"CALL {compact(normalize_call(calls[j]))}\nRESULT {compact(results[j])}\n" for j in range(i))
+        tgt = compact(normalize_call(calls[i])) if i < len(calls) else '{"done":true}'
+        out.append({"id": item["id"], "prompt": h + traj + "ACTION:\n", "completion": tgt})
+    return out
+
+if __name__ == "__main__":
+    if hasattr(sys.stdout, "reconfigure"):
+        sys.stdout.reconfigure(encoding="utf-8")
+    R = Path("train")
+    if not (R / "train.jsonl").exists():
+        R = Path("data")
+    tools = load_tools(R / "train_tools_catalog.json")
+    asr = {}  # id -> transcript ASR (dien sau khi co ASR); mac dinh dung audio_text
+    
+    # 1. Load split.json if available
+    sp_path = Path("split.json")
+    train_ids = None
+    if sp_path.exists():
+        sp = json.load(open(sp_path, encoding="utf-8"))
+        EXCLUDE = set(sp.get("H", []))
+        train_ids = set(sp.get("train", []))
+        print(f"Loaded split.json: EXCLUDE={sorted(EXCLUDE)}, {len(train_ids)} train samples")
+    
+    # 2. Build sft_train.jsonl (clean training set with H excluded)
+    out_file = "sft_train.jsonl" if train_ids else "sft.jsonl"
+    count = 0
+    with open(out_file, "w", encoding="utf-8") as f:
+        for line in open(R / "train.jsonl", encoding="utf-8"):
+            if not line.strip(): continue
+            it = json.loads(line)
+            if train_ids and it["id"] not in train_ids:
+                continue
+            text = asr.get(it["id"], it["audio_text"])
+            for s in steps(it, tools, text, lambda t: t["audio_text"]):
+                f.write(json.dumps(s, ensure_ascii=False) + "\n")
+                count += 1
+    print(f"Đã tạo {out_file}: {count} bước SFT.")
