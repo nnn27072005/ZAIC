@@ -76,26 +76,49 @@ def run_item(item, llm, tools, ToolEnv, split, root, text, get_text, shots="", m
     h = B.head(item, tools, text, get_text)
     if shots: h = h.replace("\n\n[TOOLS]", "\n\n" + shots + "\n\n[TOOLS]", 1)
     traj, last, stats = "", None, {"blocked": 0, "invalid": 0}
+    raw_steps, parsed_steps, stop_reason = [], [], "max_steps"
     for _ in range(max_steps):
-        act = first_json(llm.generate(h + traj + "ACTION:\n"))
-        if not act or act.get("done"): break
+        raw = llm.generate(h + traj + "ACTION:\n")
+        raw_steps.append(raw)
+        act = first_json(raw)
+        parsed_steps.append(act)
+        if not act:
+            stop_reason = "invalid_json"
+            break
+        if act.get("done"):
+            stop_reason = "done"
+            break
         name, args = act.get("name"), act.get("arguments", {})
-        if name not in tools and name != "sys.ask_missing_info": break
+        if not isinstance(args, dict):
+            stop_reason = "invalid_arguments_type"
+            break
+        if name not in tools and name != "sys.ask_missing_info":
+            stop_reason = "unknown_tool"
+            break
         if name == "sys.ask_missing_info":
             args["params"] = sorted(args.get("params", []))
         key = (name, json.dumps(args, sort_keys=True))
-        if key == last: break
+        if key == last:
+            stop_reason = "repeated_call"
+            break
         props = tools[name]["parameters"].get("properties", {}) if name in tools else {}
         ctx = h + traj
         if any("x-ref" in v and k in args and f'"{args[k]}"' not in ctx for k, v in props.items()):
-            stats["blocked"] += 1; break
-        if not env.validate(name, args).get("ok"):
-            stats["invalid"] += 1; break
+            stats["blocked"] += 1
+            stop_reason = "blocked_x_ref"
+            break
+        validation = env.validate(name, args)
+        if not validation.get("ok"):
+            stats["invalid"] += 1
+            stop_reason = "invalid_schema"
+            break
         res = env.call(name, args)
         traj += f"CALL {B.compact({'name': name, 'arguments': args})}\nRESULT {B.compact(res)}\n"
         last = key
-        if name == "sys.ask_missing_info": break
-    return env.get_tool_calls(), env.get_state_hash(), stats
+        if name == "sys.ask_missing_info":
+            stop_reason = "ask_missing_info"
+            break
+    return env.get_tool_calls(), env.get_state_hash(), stats, raw_steps, parsed_steps, stop_reason
 
 if __name__ == "__main__":
     if hasattr(sys.stdout, "reconfigure"):
@@ -106,6 +129,8 @@ if __name__ == "__main__":
     ap.add_argument("--n", type=int, default=100)
     ap.add_argument("--q4", action="store_true")
     ap.add_argument("--shots", action="store_true")
+    ap.add_argument("--pred-out", default="predictions.jsonl",
+                    help="JSONL path for detailed predictions; use 'none' to disable")
     a = ap.parse_args()
     set_seed(42)
     split, root = "train", Path(".")
@@ -121,10 +146,32 @@ if __name__ == "__main__":
     print(f"Bắt đầu tải mô hình {a.model} (q4={a.q4}, adapter={a.adapter})...")
     llm = LLM(a.model, a.adapter, a.q4)
     sc, t0 = [], time.time()
-    for it in dev:
-        calls, h, st = run_item(it, llm, tools, ToolEnv, split, root, it["audio_text"],
-                                lambda t: t["audio_text"], shots)
-        g = E.gold_hash(split, it)
-        sc.append(E.score(calls, h, it["label"]["tool_calls"], g, fz))
-        print(it["id"], round(sc[-1], 3), st)
+    pred_file = None if a.pred_out.lower() == "none" else open(a.pred_out, "w", encoding="utf-8")
+    try:
+        for it in dev:
+            calls, state_hash, st, raw_steps, parsed_steps, stop_reason = run_item(
+                it, llm, tools, ToolEnv, split, root, it["audio_text"],
+                lambda t: t["audio_text"], shots)
+            g = E.gold_hash(split, it)
+            score = E.score(calls, state_hash, it["label"]["tool_calls"], g, fz)
+            sc.append(score)
+            print(it["id"], round(score, 3), st)
+            if pred_file:
+                record = {
+                    "id": it["id"],
+                    "audio_text": it["audio_text"],
+                    "gold_calls": it["label"].get("tool_calls", []),
+                    "pred_calls": calls,
+                    "raw_steps": raw_steps,
+                    "parsed_steps": parsed_steps,
+                    "stop_reason": stop_reason,
+                    "state_hash_gold": g,
+                    "state_hash_pred": state_hash,
+                    "score": score,
+                    "stats": st,
+                }
+                pred_file.write(json.dumps(record, ensure_ascii=False) + "\n")
+    finally:
+        if pred_file:
+            pred_file.close()
     print(f"MEAN {100 * sum(sc) / len(sc):.2f}  ({len(sc)} mau, {(time.time() - t0) / len(sc):.1f}s/mau)")
