@@ -8,7 +8,7 @@ from transformers import (AutoModelForCausalLM, AutoTokenizer, BitsAndBytesConfi
 NAME   = "Qwen/Qwen2.5-1.5B"
 MAXLEN = 4608
 # Checkpoint cũ (read-only, từ Kaggle input dataset)
-RESUME_CKPT = "/kaggle/input/datasets/nnn2775/result/out/checkpoint-247"
+RESUME_CKPT = "/kaggle/input/datasets/nnn2775/checkpoint/out/checkpoint-247"
 # Thư mục lưu checkpoint mới (writable)
 OUT = "/kaggle/working/out"
 
