@@ -1,1 +1,8 @@
 data/
+__pycache__/
+**/__pycache__/
+out/
+final/
+*.zip
+*.safetensors
+predictions*.jsonl
