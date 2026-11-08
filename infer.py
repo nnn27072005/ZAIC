@@ -48,15 +48,12 @@ class LLM:
     @no_grad()
     def generate(self, prompt, max_new=200):
         x = self.tok(prompt, return_tensors="pt").to(self.model.device)
-        try:
-            out = self.model.generate(**x, max_new_tokens=max_new, do_sample=False,
-                                      stop_strings=["\n"], tokenizer=self.tok,
-                                      pad_token_id=self.tok.eos_token_id)
-        except (TypeError, ValueError):
-            out = self.model.generate(**x, max_new_tokens=max_new, do_sample=False,
-                                      pad_token_id=self.tok.eos_token_id)
+        out = self.model.generate(
+            **x, max_new_tokens=max_new, do_sample=False,
+            pad_token_id=self.tok.eos_token_id,
+        )
         raw = self.tok.decode(out[0, x["input_ids"].shape[1]:], skip_special_tokens=True)
-        # Nếu không có stop_strings hoặc model sinh nhiều dòng, lấy dòng đầu tiên
+        # Keep only the first output line; each action must be one-line JSON.
         if "\n" in raw:
             raw = raw.split("\n", 1)[0]
         return raw

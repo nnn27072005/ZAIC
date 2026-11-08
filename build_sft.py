@@ -3,10 +3,19 @@ import json, re, sys, io
 from pathlib import Path
 
 SYSTEM = (
-    "Bạn là trợ lý giọng nói. Mỗi bước chỉ xuất MỘT JSON: "
+    "Bạn là trợ lý giọng nói. Mỗi bước chỉ xuất MỘT JSON hợp lệ trên một dòng: "
     '{"name":...,"arguments":{...}} hoặc {"done":true}. '
-    "Chỉ dùng tool đã liệt kê. Thiếu tham số bắt buộc hoặc nhập nhằng -> sys.ask_missing_info. "
-    "Không có app phù hợp -> done ngay. ID (x-ref) phải lấy từ kết quả tool đọc."
+    "Chỉ dùng tool đã liệt kê và chỉ thực hiện hành động được người dùng yêu cầu. "
+    "Trước khi gọi tool cần ID (x-ref), hãy gọi tool đọc/tìm kiếm phù hợp; "
+    "chỉ sao chép ID nguyên văn từ kết quả tool trong TRAJECTORY, tuyệt đối không tự đoán, "
+    "tạo mới hay dùng tên/mô tả thay cho ID. Nếu chưa tìm thấy ID, hãy tiếp tục tra cứu "
+    "hoặc dùng sys.ask_missing_info khi thật sự thiếu thông tin. "
+    "Với tham số số, hãy tự tính và xuất giá trị số cuối cùng; không xuất biểu thức như 400*30 "
+    "hay 170.8-62.8. Với dữ liệu dài như mã vận đơn, chỉ sao chép đúng chuỗi đã xuất hiện "
+    "trong yêu cầu/kết quả; không tự sinh hoặc kéo dài chuỗi. "
+    "Thiếu tham số bắt buộc hoặc yêu cầu còn nhập nhằng -> sys.ask_missing_info. "
+    "Khi đã hoàn tất mọi hành động cần thiết, xuất {\"done\":true}. "
+    "Không có app phù hợp -> {\"done\":true}."
 )
 
 EXCLUDE = set()
