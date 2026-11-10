@@ -19,7 +19,7 @@ def main():
     set_seed(42)
     root = Path(args.split)
     # Accept either a split directory containing audio/, or the repo's data/ directory.
-    audio_root = root / "audio" if (root / "audio").is_dir() else root
+    audio_root = "/kaggle/input/datasets/nnn2775/audio1/audio"
     files = sorted(audio_root.rglob("*.wav"))
     if not files:
         raise SystemExit(f"No WAV files found under {root / 'audio'}")
