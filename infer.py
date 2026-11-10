@@ -123,6 +123,7 @@ if __name__ == "__main__":
     ap = argparse.ArgumentParser()
     ap.add_argument("--model", default="Qwen/Qwen2.5-1.5B")
     ap.add_argument("--adapter")
+    ap.add_argument("--asr", help="JSON mapping audio paths to ASR transcripts")
     ap.add_argument("--n", type=int, default=100)
     ap.add_argument("--q4", action="store_true")
     ap.add_argument("--shots", action="store_true")
@@ -137,7 +138,21 @@ if __name__ == "__main__":
     fz = E.fuzzy_params(root / split / "train_tools_catalog.json")
     rows = [json.loads(l) for l in open(root / split / "train.jsonl", encoding="utf-8") if l.strip()]
     sp = json.load(open("split.json", encoding="utf-8"))
+    asr = json.load(open(a.asr, encoding="utf-8")) if a.asr else None
+    if asr:
+        # Accept keys relative to either the dataset root (audio/...) or audio/ itself.
+        asr = {("audio/" + k.replace("\\\\", "/").removeprefix("audio/")): v
+               for k, v in asr.items()}
     dev = [r for r in rows if r["id"] in set(sp["dev"])][: a.n]
+    if asr:
+        needed = set()
+        for r in dev:
+            if r.get("audio"): needed.add(r["audio"])
+            needed.update(t["audio"] for t in r.get("history", [])
+                          if t.get("role") == "user" and t.get("audio"))
+        missing = sorted(needed - asr.keys())
+        if missing:
+            raise SystemExit(f"ASR JSON thiếu {len(missing)} audio; ví dụ: {missing[:5]}")
     few_candidates = {"train_0001", "train_0019", "train_0012", "train_0025"}
     shots = fewshot(rows, few_candidates) if a.shots else ""
     print(f"Bắt đầu tải mô hình {a.model} (q4={a.q4}, adapter={a.adapter})...")
@@ -146,9 +161,11 @@ if __name__ == "__main__":
     pred_file = None if a.pred_out.lower() == "none" else open(a.pred_out, "w", encoding="utf-8")
     try:
         for it in dev:
+            text = asr.get(it["audio"], it["audio_text"]) if asr else it["audio_text"]
+            get_text = (lambda t: asr.get(t["audio"], t["audio_text"])) if asr else (lambda t: t["audio_text"])
             calls, state_hash, st, raw_steps, parsed_steps, stop_reason = run_item(
-                it, llm, tools, ToolEnv, split, root, it["audio_text"],
-                lambda t: t["audio_text"], shots)
+                it, llm, tools, ToolEnv, split, root, text,
+                get_text, shots)
             g = E.gold_hash(split, it)
             score = E.score(calls, state_hash, it["label"]["tool_calls"], g, fz)
             sc.append(score)
