@@ -1,5 +1,5 @@
 # build_sft.py
-import json, re, sys, io
+import json, re, sys, io, random
 from pathlib import Path
 
 SYSTEM = (
@@ -95,7 +95,10 @@ if __name__ == "__main__":
     if not (R / "train.jsonl").exists():
         R = Path("data")
     tools = load_tools(R / "train_tools_catalog.json")
-    asr = {}  # id -> transcript ASR (dien sau khi co ASR); mac dinh dung audio_text
+    asr_path = Path("asr_train.json")
+    asr = json.load(open(asr_path, encoding="utf-8")) if asr_path.exists() else {}
+    rng = random.Random(42)
+    print(f"Loaded ASR transcripts: {len(asr)}")
     
     # 1. Load split.json if available
     sp_path = Path("split.json")
@@ -115,8 +118,11 @@ if __name__ == "__main__":
             it = json.loads(line)
             if train_ids and it["id"] not in train_ids:
                 continue
-            text = asr.get(it["id"], it["audio_text"])
-            for s in steps(it, tools, text, lambda t: t["audio_text"]):
+            use_asr = it.get("audio") in asr and rng.random() < 0.5
+            text = asr[it["audio"]] if use_asr else it["audio_text"]
+            get_text = ((lambda t, transcripts=asr: transcripts[t["audio"]]) if use_asr
+                        else (lambda t: t["audio_text"]))
+            for s in steps(it, tools, text, get_text):
                 f.write(json.dumps(s, ensure_ascii=False) + "\n")
                 count += 1
     print(f"Đã tạo {out_file}: {count} bước SFT.")
