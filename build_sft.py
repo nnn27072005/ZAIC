@@ -97,6 +97,8 @@ if __name__ == "__main__":
     tools = load_tools(R / "train_tools_catalog.json")
     asr_path = Path("asr_train.json")
     asr = json.load(open(asr_path, encoding="utf-8")) if asr_path.exists() else {}
+    if not asr:
+        raise SystemExit("ERROR: asr_train.json missing or empty; refusing to build gold-only SFT data")
     rng = random.Random(42)
     print(f"Loaded ASR transcripts: {len(asr)}")
     
@@ -120,8 +122,10 @@ if __name__ == "__main__":
                 continue
             use_asr = it.get("audio") in asr and rng.random() < 0.5
             text = asr[it["audio"]] if use_asr else it["audio_text"]
-            get_text = ((lambda t, transcripts=asr: transcripts[t["audio"]]) if use_asr
-                        else (lambda t: t["audio_text"]))
+            if use_asr:
+                get_text = lambda t, transcripts=asr: transcripts.get(t.get("audio"), t["audio_text"])
+            else:
+                get_text = lambda t: t["audio_text"]
             for s in steps(it, tools, text, get_text):
                 f.write(json.dumps(s, ensure_ascii=False) + "\n")
                 count += 1

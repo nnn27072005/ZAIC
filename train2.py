@@ -7,10 +7,8 @@ from transformers import (AutoModelForCausalLM, AutoTokenizer, BitsAndBytesConfi
 
 NAME   = "Qwen/Qwen2.5-1.5B"
 MAXLEN = 4608
-# Checkpoint cũ (read-only, từ Kaggle input dataset)
-RESUME_CKPT = "/kaggle/input/datasets/nnn2775/checkpoint/out/checkpoint-247"
-# Thư mục lưu checkpoint mới (writable)
-OUT = "/kaggle/working/out"
+# Train from scratch on mixed ASR/gold SFT data; do not resume the prior adapter.
+OUT = "/kaggle/working/out_mixed"
 
 set_seed(42)
 tok = AutoTokenizer.from_pretrained(NAME)
@@ -41,20 +39,11 @@ model = prepare_model_for_kbit_training(
     gradient_checkpointing_kwargs={"use_reentrant": False},
 )
 
-# Nếu đã có checkpoint mới trong /kaggle/working/out → resume từ đó
-# Ngược lại → nạp adapter từ checkpoint-247 và bắt đầu epoch 2
-new_ckpts = sorted(glob.glob(f"{OUT}/checkpoint-*"))
-if new_ckpts:
-    print(f"[resume] Tìm thấy checkpoint mới: {new_ckpts[-1]}")
-    model = get_peft_model(model, LoraConfig(
-        r=32, lora_alpha=64, lora_dropout=0.05,
-        target_modules="all-linear", task_type="CAUSAL_LM",
-    ))
-    resume_from = new_ckpts[-1]
-else:
-    print(f"[resume] Nạp adapter từ checkpoint-247: {RESUME_CKPT}")
-    model = PeftModel.from_pretrained(model, RESUME_CKPT, is_trainable=True)
-    resume_from = None  # Trainer sẽ bắt đầu từ epoch 2 step 0
+# Start a fresh LoRA adapter for the mixed-transcript experiment.
+model = get_peft_model(model, LoraConfig(
+    r=32, lora_alpha=64, lora_dropout=0.05,
+    target_modules="all-linear", task_type="CAUSAL_LM",
+))
 
 model.print_trainable_parameters()
 
@@ -82,6 +71,6 @@ trainer = Trainer(
     data_collator=DataCollatorForSeq2Seq(tok, padding=True, label_pad_token_id=-100),
 )
 
-trainer.train(resume_from_checkpoint=resume_from)
+trainer.train()
 trainer.model.save_pretrained(f"{OUT}/final")
 print(f"[done] Adapter đã lưu tại {OUT}/final")
