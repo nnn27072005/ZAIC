@@ -129,6 +129,7 @@ if __name__ == "__main__":
     ap.add_argument("--shots", action="store_true")
     ap.add_argument("--pred-out", default="predictions.jsonl",
                     help="JSONL path for detailed predictions; use 'none' to disable")
+    ap.add_argument("--max-steps", type=int, default=8)
     a = ap.parse_args()
     set_seed(42)
     split, root = "train", Path(".")
@@ -165,7 +166,7 @@ if __name__ == "__main__":
             get_text = (lambda t: asr.get(t["audio"], t["audio_text"])) if asr else (lambda t: t["audio_text"])
             calls, state_hash, st, raw_steps, parsed_steps, stop_reason = run_item(
                 it, llm, tools, ToolEnv, split, root, text,
-                get_text, shots)
+                get_text, shots, max_steps=a.max_steps)
             g = E.gold_hash(split, it)
             score = E.score(calls, state_hash, it["label"]["tool_calls"], g, fz)
             sc.append(score)
@@ -174,6 +175,7 @@ if __name__ == "__main__":
                 record = {
                     "id": it["id"],
                     "audio_text": it["audio_text"],
+                    "input_text": text,
                     "gold_calls": it["label"].get("tool_calls", []),
                     "pred_calls": calls,
                     "raw_steps": raw_steps,
