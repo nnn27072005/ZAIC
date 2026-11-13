@@ -102,24 +102,43 @@ if __name__ == "__main__":
     rng = random.Random(42)
     print(f"Loaded ASR transcripts: {len(asr)}")
     
-    # 1. Load split.json if available
+    # Load and validate the split, then explicitly keep the held-out IDs out of SFT.
     sp_path = Path("split.json")
-    train_ids = None
-    if sp_path.exists():
-        sp = json.load(open(sp_path, encoding="utf-8"))
-        EXCLUDE = set(sp.get("H", []))
-        train_ids = set(sp.get("train", []))
-        print(f"Loaded split.json: EXCLUDE={sorted(EXCLUDE)}, {len(train_ids)} train samples")
-    
+    if not sp_path.exists():
+        raise SystemExit("ERROR: split.json is required; refusing to build an unpartitioned SFT set")
+    sp = json.load(open(sp_path, encoding="utf-8"))
+    EXCLUDE = set(sp.get("H", []))
+    train_ids = set(sp.get("train", []))
+    if not train_ids:
+        raise SystemExit("ERROR: split.json has no train IDs")
+
+    holdout_path = Path("holdout_ids.json")
+    if not holdout_path.exists():
+        raise SystemExit("ERROR: holdout_ids.json is required; refusing to build SFT without holdout exclusion")
+    holdout_list = json.load(open(holdout_path, encoding="utf-8"))
+    if not isinstance(holdout_list, list) or len(holdout_list) != len(set(holdout_list)):
+        raise SystemExit("ERROR: holdout_ids.json must be a unique JSON list")
+    holdout_ids = set(holdout_list)
+    if train_ids & holdout_ids:
+        raise SystemExit(f"ERROR: holdout overlaps split train IDs: {sorted(train_ids & holdout_ids)[:10]}")
+    if train_ids & set(sp.get("dev", [])):
+        raise SystemExit("ERROR: split train/dev overlap")
+    print(f"Loaded split.json: EXCLUDE={sorted(EXCLUDE)}, {len(train_ids)} train IDs")
+    print(f"Holdout exclusion verified: {len(holdout_ids)} IDs")
+
     # 2. Build sft_train.jsonl (clean training set with H excluded)
     out_file = "sft_train.jsonl" if train_ids else "sft.jsonl"
     count = 0
+    included_ids = set()
     with open(out_file, "w", encoding="utf-8") as f:
         for line in open(R / "train.jsonl", encoding="utf-8"):
             if not line.strip(): continue
             it = json.loads(line)
-            if train_ids and it["id"] not in train_ids:
+            if it["id"] in holdout_ids:
+                raise SystemExit(f"ERROR: holdout ID reached SFT loop: {it['id']}")
+            if it["id"] not in train_ids:
                 continue
+            included_ids.add(it["id"])
             use_asr = it.get("audio") in asr and rng.random() < 0.5
             text = asr[it["audio"]] if use_asr else it["audio_text"]
             if use_asr:
@@ -129,4 +148,9 @@ if __name__ == "__main__":
             for s in steps(it, tools, text, get_text):
                 f.write(json.dumps(s, ensure_ascii=False) + "\n")
                 count += 1
-    print(f"Đã tạo {out_file}: {count} bước SFT.")
+    missing_train = train_ids - included_ids
+    if missing_train:
+        raise SystemExit(f"ERROR: {len(missing_train)} split train IDs missing from source rows; examples={sorted(missing_train)[:10]}")
+    if included_ids & holdout_ids:
+        raise SystemExit("ERROR: generated SFT includes holdout IDs")
+    print(f"Đã tạo {out_file}: {count} bước SFT từ {len(included_ids)} train IDs; holdout={len(holdout_ids)} loại trừ.")
