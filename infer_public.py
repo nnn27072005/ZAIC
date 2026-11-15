@@ -15,7 +15,7 @@ def main():
     ap = argparse.ArgumentParser(description="Run inference on the unlabeled public test split.")
     ap.add_argument("--adapter", required=True)
     ap.add_argument("--model", default="Qwen/Qwen2.5-1.5B")
-    ap.add_argument("--asr", help="Optional JSON mapping public audio paths to transcripts")
+    ap.add_argument("--asr", required=True, help="Required JSON mapping all public audio paths to ASR transcripts")
     ap.add_argument("--n", type=int, default=None)
     ap.add_argument("--q4", action="store_true")
     ap.add_argument("--pred-out", default="public_predictions.jsonl")
@@ -35,14 +35,13 @@ def main():
     if a.n is not None:
         rows = rows[:a.n]
 
-    asr = json.load(open(a.asr, encoding="utf-8")) if a.asr else None
-    if asr:
-        asr = {"audio/" + k.replace("\\", "/").removeprefix("audio/"): v for k, v in asr.items()}
-        needed = {t["audio"] for r in rows for t in [r, *r.get("history", [])]
-                  if t.get("role", "user") == "user" and t.get("audio")}
-        missing = sorted(needed - asr.keys())
-        if missing:
-            raise SystemExit(f"ASR JSON missing {len(missing)} public audio paths; examples: {missing[:5]}")
+    asr = json.load(open(a.asr, encoding="utf-8"))
+    asr = {"audio/" + k.replace("\\", "/").removeprefix("audio/"): v for k, v in asr.items()}
+    needed = {t["audio"] for r in rows for t in [r, *r.get("history", [])]
+              if t.get("role", "user") == "user" and t.get("audio")}
+    missing = sorted(needed - asr.keys())
+    if missing:
+        raise SystemExit(f"ASR JSON missing {len(missing)} public audio paths; examples: {missing[:5]}")
 
     print(f"Loading {a.model}; adapter={a.adapter}; public examples={len(rows)}")
     llm = LLM(a.model, a.adapter, a.q4)
@@ -53,8 +52,8 @@ def main():
     start = time.time()
     with pred_path.open("w", encoding="utf-8") as pred, sub_path.open("w", encoding="utf-8") as sub:
         for idx, item in enumerate(rows, 1):
-            text = asr.get(item["audio"], item.get("audio_text", "")) if asr else item.get("audio_text", "")
-            get_text = (lambda t: asr.get(t["audio"], t.get("audio_text", ""))) if asr else (lambda t: t.get("audio_text", ""))
+            text = asr[item["audio"]]
+            get_text = lambda t: asr[t["audio"]]
             calls, state_hash, stats, raw_steps, parsed_steps, stop_reason = run_item(
                 item, llm, tools, ToolEnv, split, data_root, text, get_text,
                 max_steps=a.max_steps,
