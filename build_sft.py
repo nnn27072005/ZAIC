@@ -134,10 +134,13 @@ if __name__ == "__main__":
         for line in open(R / "train.jsonl", encoding="utf-8"):
             if not line.strip(): continue
             it = json.loads(line)
-            if it["id"] in holdout_ids:
-                raise SystemExit(f"ERROR: holdout ID reached SFT loop: {it['id']}")
+            # The source JSONL contains train, dev, and holdout rows; select only
+            # split.json train IDs. The disjointness check above guarantees holdout
+            # rows cannot pass this filter.
             if it["id"] not in train_ids:
                 continue
+            if it["id"] in holdout_ids:
+                raise SystemExit(f"ERROR: holdout ID selected for SFT: {it['id']}")
             included_ids.add(it["id"])
             use_asr = it.get("audio") in asr and rng.random() < 0.5
             text = asr[it["audio"]] if use_asr else it["audio_text"]
