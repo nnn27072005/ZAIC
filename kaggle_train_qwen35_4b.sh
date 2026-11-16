@@ -3,7 +3,7 @@ set -euo pipefail
 
 # Kaggle setup. Set PROJECT to the attached dataset directory that contains these files.
 PROJECT="${PROJECT:-/kaggle/working/ZAIC}"
-WORK="/kaggle/working/qwen35_train"
+WORK="/kaggle/working/ZAIC"
 mkdir -p "$WORK"
 
 #  Copy only training code/data, never the old adapter or public test labels.
