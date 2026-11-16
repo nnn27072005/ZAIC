@@ -2,7 +2,7 @@
 set -euo pipefail
 
 # Kaggle setup. Set PROJECT to the attached dataset directory that contains these files.
-PROJECT="${PROJECT:-/kaggle/input/zaic-lifemate}"
+PROJECT="${PROJECT:-/kaggle/working/ZAIC}"
 WORK="/kaggle/working/qwen35_train"
 mkdir -p "$WORK"
 
