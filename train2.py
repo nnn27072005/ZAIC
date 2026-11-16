@@ -6,9 +6,9 @@ from transformers import (AutoConfig, AutoModelForCausalLM, AutoTokenizer, BitsA
                           DataCollatorForSeq2Seq, Trainer, TrainingArguments, set_seed)
 
 NAME   = os.environ.get("MODEL", "Qwen/Qwen3.5-4B")
-MAXLEN = int(os.environ.get("MAXLEN", "8192"))
+# T4 16 GB: start conservatively; benchmark 4096 before trying 6144/8192.
+MAXLEN = int(os.environ.get("MAXLEN", "4096"))
 OUT = os.environ.get("OUT", "/kaggle/working/out_qwen35_4b")
-BASE_ADAPTER = os.environ.get("BASE_ADAPTER", "")
 
 
 tok = AutoTokenizer.from_pretrained(NAME)
@@ -38,7 +38,7 @@ ds = ds.map(encode, remove_columns=ds.column_names)
 
 model = AutoModelForCausalLM.from_pretrained(
     NAME,
-    dtype=torch.float16,
+    torch_dtype=torch.float16,
     device_map="auto",
     quantization_config=BitsAndBytesConfig(
         load_in_4bit=True,
@@ -52,7 +52,7 @@ model = prepare_model_for_kbit_training(
     gradient_checkpointing_kwargs={"use_reentrant": False},
 )
 
-# Start a fresh LoRA adapter for the mixed-transcript experiment.
+# Start a fresh LoRA adapter for the Qwen3.5-4B baseline.
 model = get_peft_model(model, LoraConfig(
     r=32, lora_alpha=64, lora_dropout=0.05,
     target_modules="all-linear", task_type="CAUSAL_LM",
