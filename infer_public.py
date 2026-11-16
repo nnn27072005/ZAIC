@@ -13,9 +13,12 @@ from infer import LLM, run_item
 
 def main():
     ap = argparse.ArgumentParser(description="Run inference on the unlabeled public test split.")
+    ap.add_argument("--split", default="public_test", help="Evaluation split directory name")
+    ap.add_argument("--data-root", default="/kaggle/input/datasets/nnn2775/public", help="Directory containing the split folder")
     ap.add_argument("--adapter", required=True)
+
     ap.add_argument("--model", default="Qwen/Qwen2.5-1.5B")
-    ap.add_argument("--asr", required=True, help="Required JSON mapping all public audio paths to ASR transcripts")
+    ap.add_argument("--asr", required=True, help="Required JSON mapping all split audio paths to ASR transcripts")
     ap.add_argument("--n", type=int, default=None)
     ap.add_argument("--q4", action="store_true")
     ap.add_argument("--pred-out", default="public_predictions.jsonl")
@@ -24,16 +27,31 @@ def main():
     a = ap.parse_args()
 
     set_seed(42)
-    data_root = Path("data")
-    split = "public_test"
+    split = a.split
+    data_root = Path(a.data_root)
     split_root = data_root / split
-    sys.path.insert(0, str(split_root))
+
+    # Kaggle datasets may be mounted with --data-root pointing either to the
+    # parent directory or directly to the split. Locate the package explicitly.
+    candidates = [split_root, data_root]
+    tool_package_root = next(
+        (p for p in candidates if (p / "zaic_tools" / "__init__.py").is_file()),
+        None,
+    )
+    if tool_package_root is None:
+        raise SystemExit(
+            "Cannot find zaic_tools package. Expected it under either "
+            f"{split_root} or {data_root}; check --data-root and dataset mount."
+        )
+    sys.path.insert(0, str(tool_package_root.resolve()))
     from zaic_tools import ToolEnv
 
-    tools = B.load_tools(split_root / "public_test_tools_catalog.json")
-    rows = [json.loads(line) for line in (split_root / "public_test.jsonl").open(encoding="utf-8") if line.strip()]
+    tools = B.load_tools(split_root / f"{split}_tools_catalog.json")
+    rows = [json.loads(line) for line in (split_root / f"{split}.jsonl").open(encoding="utf-8") if line.strip()]
     if a.n is not None:
         rows = rows[:a.n]
+    if not rows:
+        raise SystemExit("No rows found in requested split")
 
     asr = json.load(open(a.asr, encoding="utf-8"))
     asr = {"audio/" + k.replace("\\", "/").removeprefix("audio/"): v for k, v in asr.items()}
@@ -53,7 +71,7 @@ def main():
     with pred_path.open("w", encoding="utf-8") as pred, sub_path.open("w", encoding="utf-8") as sub:
         for idx, item in enumerate(rows, 1):
             text = asr[item["audio"]]
-            get_text = lambda t: asr[t["audio"]]
+            get_text = lambda t: asr[t["audio"]] if t.get("audio") in asr else t.get("audio_text", "")
             calls, state_hash, stats, raw_steps, parsed_steps, stop_reason = run_item(
                 item, llm, tools, ToolEnv, split, data_root, text, get_text,
                 max_steps=a.max_steps,
