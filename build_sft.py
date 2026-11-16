@@ -47,9 +47,9 @@ def tool_block(ctx, tools):
     return "\n".join(sig(tools[n]) for n in names) + \
            "\nsys.ask_missing_info(tool_name*:string, params*:list) # báo tham số còn thiếu"
 
-def compact(o, limit=1500):
-    s = json.dumps(o, ensure_ascii=False, separators=(",", ":"))
-    return s if len(s) <= limit else s[:limit] + "…"
+def compact(o, limit=None):
+    """Serialize JSON without truncating it; truncating by characters can corrupt targets/context."""
+    return json.dumps(o, ensure_ascii=False, separators=(",", ":"))
 
 def normalize_call(call):
     if call.get("name") == "sys.ask_missing_info":

@@ -2,20 +2,33 @@
 import glob, json, os, torch
 from datasets import load_dataset
 from peft import LoraConfig, get_peft_model, prepare_model_for_kbit_training, PeftModel
-from transformers import (AutoModelForCausalLM, AutoTokenizer, BitsAndBytesConfig,
+from transformers import (AutoConfig, AutoModelForCausalLM, AutoTokenizer, BitsAndBytesConfig,
                           DataCollatorForSeq2Seq, Trainer, TrainingArguments, set_seed)
 
-NAME   = "Qwen/Qwen2.5-1.5B"
-MAXLEN = 4608
-# Train from scratch on mixed ASR/gold SFT data; do not resume the prior adapter.
-OUT = "/kaggle/working/out_mixed"
+NAME   = os.environ.get("MODEL", "Qwen/Qwen3.5-4B")
+MAXLEN = int(os.environ.get("MAXLEN", "8192"))
+OUT = os.environ.get("OUT", "/kaggle/working/out_qwen35_4b")
+BASE_ADAPTER = os.environ.get("BASE_ADAPTER", "")
 
-set_seed(42)
+
 tok = AutoTokenizer.from_pretrained(NAME)
+config = AutoConfig.from_pretrained(NAME)
+model_ctx = getattr(config, "max_position_embeddings", None) or getattr(config, "max_sequence_length", None)
+if model_ctx is None:
+    text_cfg = getattr(config, "text_config", None)
+    model_ctx = getattr(text_cfg, "max_position_embeddings", None) or getattr(text_cfg, "max_sequence_length", None)
+if model_ctx is None:
+    raise RuntimeError("Cannot determine model context length; refusing to silently truncate training examples")
+if MAXLEN > model_ctx:
+    raise ValueError(f"MAXLEN={MAXLEN} exceeds model context window={model_ctx}")
+print(f"Model context window={model_ctx}; training max sequence length={MAXLEN}")
 
 def encode(ex):
     p = tok(ex["prompt"], add_special_tokens=False)["input_ids"]
     c = tok(ex["completion"] + tok.eos_token, add_special_tokens=False)["input_ids"]
+    if len(p) >= MAXLEN:
+        # Preserve the full request/tool context while reserving room for target tokens.
+        p = p[-(MAXLEN - min(len(c), 512)):]
     ids = (p + c)[-MAXLEN:]
     lab = ([-100] * len(p) + c)[-MAXLEN:]
     return {"input_ids": ids, "attention_mask": [1] * len(ids), "labels": lab}
