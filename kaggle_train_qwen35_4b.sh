@@ -22,8 +22,10 @@ print('GPU:', torch.cuda.get_device_name(0), round(torch.cuda.get_device_propert
 PY
 
 export MODEL="Qwen/Qwen3.5-4B"
-export MAXLEN="${MAXLEN:-8192}"
+export MAXLEN="${MAXLEN:-2048}"
+export MAX_STEPS="${MAX_STEPS:-100}"
 export OUT="/kaggle/working/out_qwen35_4b"
+export RESUME_FROM_CHECKPOINT="${RESUME_FROM_CHECKPOINT:-}"
 python build_sft.py
 python train2.py
 

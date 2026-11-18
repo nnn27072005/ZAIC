@@ -25,16 +25,26 @@ print(f"Model context window={model_ctx}; training max sequence length={MAXLEN}"
 
 def encode(ex):
     p = tok(ex["prompt"], add_special_tokens=False)["input_ids"]
-    c = tok(ex["completion"] + tok.eos_token, add_special_tokens=False)["input_ids"]
-    if len(p) >= MAXLEN:
-        # Preserve the full request/tool context while reserving room for target tokens.
-        p = p[-(MAXLEN - min(len(c), 512)):]
-    ids = (p + c)[-MAXLEN:]
-    lab = ([-100] * len(p) + c)[-MAXLEN:]
-    return {"input_ids": ids, "attention_mask": [1] * len(ids), "labels": lab}
+    c = tok(ex["completion"], add_special_tokens=False)["input_ids"]
+    eos = tok.eos_token_id
+    if eos is not None and (not c or c[-1] != eos):
+        c.append(eos)
+    if len(c) >= MAXLEN:
+        # Never cut away the entire supervised answer.
+        c = c[:MAXLEN]
+        p = []
+    else:
+        p = p[-(MAXLEN - len(c)):]
+    ids = p + c
+    labels = [-100] * len(p) + c
+    if not c or all(x == -100 for x in labels):
+        raise ValueError(f"Example {ex.get('id')} has no supervised completion tokens")
+    return {"input_ids": ids, "attention_mask": [1] * len(ids), "labels": labels}
 
 ds = load_dataset("json", data_files="sft_train.jsonl")["train"]
 ds = ds.map(encode, remove_columns=ds.column_names)
+# Catch empty/all-masked targets before starting the expensive model load.
+assert len(ds) > 0 and all(any(x != -100 for x in row["labels"]) for row in ds), "Found examples without supervised tokens"
 
 model = AutoModelForCausalLM.from_pretrained(
     NAME,
@@ -62,19 +72,23 @@ model.print_trainable_parameters()
 
 args = TrainingArguments(
     output_dir=OUT,
-    num_train_epochs=2,          # tổng 2 epoch; epoch 1 đã xong → chạy epoch 2
+    num_train_epochs=2,
+    max_steps=int(os.environ.get("MAX_STEPS", "100")),
     per_device_train_batch_size=1,
     gradient_accumulation_steps=16,
-    learning_rate=1e-4,
+    learning_rate=2e-5,
     lr_scheduler_type="cosine",
-    warmup_steps=15,
-    logging_steps=20,
+    warmup_steps=10,
+    logging_steps=5,
     save_strategy="steps",
-    save_steps=40,               # lưu mỗi 40 bước, không sợ mất khi Kaggle ngắt
-    save_total_limit=4,
-    fp16=True,
+    save_steps=20,
+    save_total_limit=3,
+    fp16=False,
+    bf16=False,
+    max_grad_norm=1.0,
     report_to="none",
     seed=42,
+    dataloader_num_workers=0,
 )
 
 trainer = Trainer(
@@ -84,6 +98,6 @@ trainer = Trainer(
     data_collator=DataCollatorForSeq2Seq(tok, padding=True, label_pad_token_id=-100),
 )
 
-trainer.train()
+trainer.train(resume_from_checkpoint=os.environ.get("RESUME_FROM_CHECKPOINT") or None)
 trainer.model.save_pretrained(f"{OUT}/final")
 print(f"[done] Adapter đã lưu tại {OUT}/final")
